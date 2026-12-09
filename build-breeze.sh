@@ -20,6 +20,8 @@ mkdir -p -- "$cache"
 scratch=$(mktemp -d "$cache/.build.XXXXXX")
 trap 'rm -rf -- "$scratch"' EXIT
 
+git -C "$kernel_dir" submodule update --init -- KernelSU
+
 aosp=https://android.googlesource.com/platform
 android_tag=android-16.0.0_r1
 toolchain=${CLANG_DIR:-"$cache/clang-r416183b"}
