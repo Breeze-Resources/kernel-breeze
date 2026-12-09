@@ -42,6 +42,71 @@ struct symbol_entry {
 
 static struct rb_root symbol_tree = RB_ROOT;
 #endif
+
+
+/* N19 code for HQ-354920 by zhangyue at 2024/1/29 start */
+#define MAX_SSR_REASON_LEN	256U
+#define STR_NV_SIGNATURE_DESTROYED "CRITICAL_DATA_CHECK_FAILED"
+
+static char last_modem_sfr_reason[MAX_SSR_REASON_LEN] = "none";
+static struct kobject *checknv_kobj;
+static struct kset *checknv_kset;
+
+static const struct sysfs_ops checknv_sysfs_ops = {
+};
+
+static void kobj_release(struct kobject *kobj)
+{
+	kfree(kobj);
+}
+static struct kobj_type checknv_ktype = {
+	.sysfs_ops = &checknv_sysfs_ops,
+	.release = kobj_release,
+};
+static void checknv_kobj_clean(struct work_struct *work)
+{
+	kobject_uevent(checknv_kobj, KOBJ_REMOVE);
+	kobject_put(checknv_kobj);
+	kset_unregister(checknv_kset);
+}
+static void checknv_kobj_create(struct work_struct *work)
+{
+	int ret;
+	if (checknv_kset != NULL) {
+		pr_info("checknv_kset is not NULL, should clean up.");
+		kobject_uevent(checknv_kobj, KOBJ_REMOVE);
+		kobject_put(checknv_kobj);
+	}
+	checknv_kobj = kzalloc(sizeof(struct kobject), GFP_KERNEL);
+	if (!checknv_kobj) {
+		pr_info("kobject alloc failed.");
+		return;
+	}
+	if (checknv_kset == NULL) {
+		checknv_kset = kset_create_and_add("checknv_errimei", NULL, NULL);
+		if (!checknv_kset) {
+			pr_err("kset creation failed.");
+			goto free_kobj;
+		}
+	}
+	checknv_kobj->kset = checknv_kset;
+	ret = kobject_init_and_add(checknv_kobj, &checknv_ktype, NULL, "%s", "errimei");
+	if (ret) {
+		pr_info("%s: Error in creation kobject", __func__);
+		goto del_kobj;
+	}
+	kobject_uevent(checknv_kobj, KOBJ_ADD);
+	return;
+del_kobj:
+	kobject_put(checknv_kobj);
+	kset_unregister(checknv_kset);
+free_kobj:
+	kfree(checknv_kobj);
+}
+static DECLARE_DELAYED_WORK(create_kobj_work, checknv_kobj_create);
+static DECLARE_WORK(clean_kobj_work, checknv_kobj_clean);
+/* N19 code for HQ-354920 by zhangyue at 2024/1/29 end */
+
 /**
  * qcom_q6v5_prepare() - reinitialize the qcom_q6v5 context before start
  * @q6v5:	reference to qcom_q6v5 context to be reinitialized
@@ -335,6 +400,16 @@ static irqreturn_t q6v5_fatal_interrupt(int irq, void *data)
 		dev_err(q6v5->dev, "fatal error received: %s\n", msg);
 	else
 		dev_err(q6v5->dev, "fatal error without message\n");
+
+	if (!IS_ERR_OR_NULL(msg) && len > 0) {
+		strscpy(last_modem_sfr_reason, msg,
+			min_t(size_t, len, sizeof(last_modem_sfr_reason)));
+		if (strstr(last_modem_sfr_reason, STR_NV_SIGNATURE_DESTROYED)) {
+			dev_err(q6v5->dev, "modem NV signature destroyed\n");
+			schedule_delayed_work(&create_kobj_work, msecs_to_jiffies(1000));
+			return IRQ_HANDLED;
+		}
+	}
 
 #ifdef CONFIG_QCOM_CRASH_SYMBOL_MATCH
 	if (queue_work(system_freezable_wq, &q6v5->symbol_loader)) {
