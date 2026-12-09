@@ -93,7 +93,7 @@ for prop in "${boot_props[@]}"; do
     avb_args+=(--prop "$prop")
 done
 
-make_args=(-C "$kernel_dir" O="$out_dir" ARCH=arm64 LLVM=1 LLVM_IAS=1)
+make_args=(-C "$kernel_dir" O="$out_dir" ARCH=arm64 LLVM=1 LLVM_IAS=1 LOCALVERSION=)
 make "${make_args[@]}" breeze_defconfig
 make "${make_args[@]}" -j "${JOBS:-$(nproc)}" Image
 
